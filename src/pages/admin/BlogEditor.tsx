@@ -536,15 +536,6 @@ export default function BlogEditor() {
                     onChange={(e) => setFormData((prev) => ({ ...prev, author: e.target.value }))}
                   />
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="read_time">Thời gian đọc</Label>
-                  <Input
-                    id="read_time"
-                    value={formData.read_time}
-                    onChange={(e) => setFormData((prev) => ({ ...prev, read_time: e.target.value }))}
-                    placeholder="VD: 5 phút đọc"
-                  />
-                </div>
               </CardContent>
             </Card>
           </div>

@@ -254,26 +254,14 @@ const BlogPost = () => {
       <Navbar />
       
       <main>
-        {/* Hero Image */}
-        <section className="relative h-[50vh] md:h-[60vh] overflow-hidden">
-          <div className="absolute inset-0">
-            <img
-              src={getImageUrl(post.image_url, post.category)}
-              alt={post.title}
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-background via-background/50 to-transparent" />
-          </div>
-        </section>
-
         {/* Article Content */}
-        <section className="relative -mt-32 pb-16 md:pb-24">
+        <section className="pt-32 pb-16 md:pb-24 bg-background">
           <div className="container-wide max-w-4xl">
             <motion.article
               initial={{ opacity: 0, y: 40 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.8 }}
-              className="bg-card rounded-3xl shadow-elevated p-8 md:p-12 lg:p-16"
+              className="pt-8 md:pt-12"
             >
               {/* Back Button */}
               <Link 
@@ -305,10 +293,15 @@ const BlogPost = () => {
                   <Calendar size={16} />
                   {formatDate(post.created_at)}
                 </span>
-                <span className="flex items-center gap-2">
-                  <Clock size={16} />
-                  {post.read_time || '5 phút đọc'}
-                </span>
+              </div>
+
+              {/* Cover Image */}
+              <div className="mb-10 rounded-2xl overflow-hidden bg-muted/20 flex justify-center">
+                <img
+                  src={getImageUrl(post.image_url, post.category)}
+                  alt={post.title}
+                  className="w-full h-auto max-h-[80vh] object-contain rounded-2xl"
+                />
               </div>
 
               {/* Content */}

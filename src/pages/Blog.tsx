@@ -193,10 +193,6 @@ const Blog = () => {
                               <Calendar size={16} />
                               {formatDate(featuredPost.created_at)}
                             </span>
-                            <span className="flex items-center gap-2">
-                              <Clock size={16} />
-                              {featuredPost.read_time || '5 phút đọc'}
-                            </span>
                           </div>
                           <span className="inline-flex items-center gap-2 text-primary font-medium group-hover:gap-4 transition-all">
                             Đọc tiếp
@@ -256,10 +252,6 @@ const Blog = () => {
                               <span className="flex items-center gap-1.5">
                                 <Calendar size={14} />
                                 {formatDate(post.created_at)}
-                              </span>
-                              <span className="flex items-center gap-1.5">
-                                <Clock size={14} />
-                                {post.read_time || '5 phút đọc'}
                               </span>
                             </div>
                           </div>
