@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import AdminLayout from '@/components/admin/AdminLayout';
@@ -24,7 +25,8 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { Link } from 'react-router-dom';
-import { Plus, Pencil, Trash2, Loader2, Eye, EyeOff } from 'lucide-react';
+import { Plus, Pencil, Trash2, Loader2, Eye, EyeOff, FileUp } from 'lucide-react';
+import ImportDocumentDialog from '@/components/admin/ImportDocumentDialog';
 import { useToast } from '@/hooks/use-toast';
 import { format } from 'date-fns';
 import { vi } from 'date-fns/locale';
@@ -42,6 +44,7 @@ interface BlogPost {
 export default function BlogList() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const [importOpen, setImportOpen] = useState(false);
 
   const { data: posts, isLoading } = useQuery({
     queryKey: ['admin-blog-posts'],
@@ -103,12 +106,18 @@ export default function BlogList() {
               Quản lý các bài viết blog và tin tức
             </p>
           </div>
-          <a href="/admin/blog/new">
-              <Button >
-                  <Plus className="h-4 w-4 mr-2" />
-                  Viết bài mới
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => setImportOpen(true)}>
+              <FileUp className="h-4 w-4 mr-2" />
+              Nhập Word / PDF
+            </Button>
+            <Link to="/admin/blog/new">
+              <Button>
+                <Plus className="h-4 w-4 mr-2" />
+                Viết bài mới
               </Button>
-            </a>
+            </Link>
+          </div>
         </div>
 
         <Card>
@@ -231,6 +240,7 @@ export default function BlogList() {
           </CardContent>
         </Card>
       </div>
+      <ImportDocumentDialog open={importOpen} onOpenChange={setImportOpen} />
     </AdminLayout>
   );
 }

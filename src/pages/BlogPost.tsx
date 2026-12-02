@@ -7,9 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useBlogPost, useBlogPosts } from "@/hooks/useBlogPosts";
 import { format } from "date-fns";
 import { vi } from "date-fns/locale";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkBreaks from "remark-breaks";
+import { ArticleMarkdown } from "@/components/blog/ArticleMarkdown";
 
 import heroImage from "@/assets/hero-resort.jpg";
 import farmImage from "@/assets/services/nong-trai.jpg";
@@ -219,35 +217,8 @@ const BlogPost = () => {
     );
   }
 
-  // Parse content - handle both markdown-like format and plain text
-  const renderContent = (content: string | null) => {
-    if (!content) return null;
-    
-    return content.split('\n\n').map((paragraph, index) => {
-      const lines = paragraph.split('\n');
-      return (
-        <div key={index} className="mb-6">
-          {lines.map((line, lineIndex) => {
-            if (line.startsWith('**') && line.endsWith('**')) {
-              const headingText = line.replace(/\*\*/g, '');
-              return (
-                <h2 key={lineIndex} className="font-serif text-xl md:text-2xl font-semibold text-foreground mt-8 mb-4">
-                  {headingText}
-                </h2>
-              );
-            } else if (line.trim()) {
-              return (
-                <p key={lineIndex} className="text-muted-foreground leading-relaxed mb-4">
-                  {line}
-                </p>
-              );
-            }
-            return null;
-          })}
-        </div>
-      );
-    });
-  };
+  const showTopCover =
+    !post.image_url || !post.content?.includes(post.image_url);
 
   return (
     <div className="min-h-screen bg-background">
@@ -295,21 +266,19 @@ const BlogPost = () => {
                 </span>
               </div>
 
-              {/* Cover Image */}
-              <div className="mb-10 rounded-2xl overflow-hidden bg-muted/20 flex justify-center">
-                <img
-                  src={getImageUrl(post.image_url, post.category)}
-                  alt={post.title}
-                  className="w-full h-auto max-h-[80vh] object-contain rounded-2xl"
-                />
-              </div>
+              {/* Cover Image (skip if already embedded inline in content) */}
+              {showTopCover && (
+                <div className="mb-10 rounded-2xl overflow-hidden bg-muted/20 flex justify-center">
+                  <img
+                    src={getImageUrl(post.image_url, post.category)}
+                    alt={post.title}
+                    className="w-full h-auto max-h-[80vh] object-contain rounded-2xl"
+                  />
+                </div>
+              )}
 
               {/* Content */}
-              <div className="prose prose-lg max-w-none">
-                <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>
-                  {post.content || ''}
-                </ReactMarkdown>
-              </div>
+              <ArticleMarkdown content={post.content || ''} />
 
               {/* CTA */}
               <div className="mt-12 pt-10 border-t border-border text-center">

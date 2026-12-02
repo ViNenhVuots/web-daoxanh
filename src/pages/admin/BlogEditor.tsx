@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState, useEffect, useRef } from 'react';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import AdminLayout from '@/components/admin/AdminLayout';
@@ -10,12 +10,12 @@ import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
-import { ArrowLeft, Loader2, Save, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, Loader2, Save, Eye, FileUp, ImagePlus } from 'lucide-react';
 import { z } from 'zod';
 import ImageUploader from '@/components/admin/ImageUploader';
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkBreaks from 'remark-breaks';
+import { ArticleMarkdown } from '@/components/blog/ArticleMarkdown';
+import { generateBlogSlug, uploadBlogImage } from '@/lib/blogUtils';
+import { importDocumentToBlogDraft } from '@/lib/documentImporter';
 
 const blogPostSchema = z.object({
   title: z.string().min(1, 'Tiêu đề không được để trống').max(200),
@@ -35,9 +35,14 @@ type BlogPostFormData = z.infer<typeof blogPostSchema>;
 export default function BlogEditor() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const isEditing = !!id;
+
+  const contentTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const inlineImageInputRef = useRef<HTMLInputElement>(null);
+  const docImportInputRef = useRef<HTMLInputElement>(null);
 
   const [formData, setFormData] = useState<BlogPostFormData>({
     title: '',
@@ -53,6 +58,30 @@ export default function BlogEditor() {
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [viewMode, setViewMode] = useState<'editor' | 'preview' | 'split'>('editor');
+  const [isImportingDoc, setIsImportingDoc] = useState(false);
+  const [importStatus, setImportStatus] = useState('');
+  const [isUploadingInlineImage, setIsUploadingInlineImage] = useState(false);
+
+  // Pre-fill when arriving from BlogList's ImportDocumentDialog ("Sửa trước khi đăng")
+  useEffect(() => {
+    const importedDraft = (location.state as any)?.importedDraft;
+    if (!isEditing && importedDraft) {
+      setFormData((prev) => ({
+        ...prev,
+        title: importedDraft.title || prev.title,
+        slug: importedDraft.slug || prev.slug,
+        excerpt: importedDraft.excerpt || prev.excerpt,
+        content: importedDraft.content || prev.content,
+        category: importedDraft.category || prev.category || 'Tin Tức',
+        author: importedDraft.author || prev.author,
+        read_time: importedDraft.read_time || prev.read_time,
+        image_url: importedDraft.image_url || prev.image_url,
+        is_featured: importedDraft.is_featured ?? prev.is_featured,
+        published: importedDraft.published ?? prev.published,
+      }));
+      setViewMode('split');
+    }
+  }, [isEditing, location.state]);
 
   // Fetch existing post if editing
   const { data: existingPost, isLoading: loadingPost } = useQuery({
@@ -87,25 +116,113 @@ export default function BlogEditor() {
     }
   }, [existingPost]);
 
-  const generateSlug = (title: string) => {
-    return title
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/đ/g, 'd')
-      .replace(/[^a-z0-9\s-]/g, '')
-      .replace(/\s+/g, '-')
-      .replace(/-+/g, '-')
-      .trim();
-  };
-
   const handleTitleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const title = e.target.value;
     setFormData((prev) => ({
       ...prev,
       title,
-      slug: prev.slug || generateSlug(title),
+      slug: prev.slug || generateBlogSlug(title),
     }));
+  };
+
+  const insertAtCursor = (before: string, after = '', placeholder = '') => {
+    const el = contentTextareaRef.current;
+    const current = formData.content || '';
+    if (!el) {
+      setFormData((prev) => ({
+        ...prev,
+        content: `${current}${current ? '\n\n' : ''}${before}${placeholder}${after}`,
+      }));
+      return;
+    }
+
+    const start = el.selectionStart ?? current.length;
+    const end = el.selectionEnd ?? current.length;
+    const selected = current.slice(start, end) || placeholder;
+    const next = current.slice(0, start) + before + selected + after + current.slice(end);
+    setFormData((prev) => ({ ...prev, content: next }));
+
+    requestAnimationFrame(() => {
+      el.focus();
+      const cursorPos = start + before.length + selected.length;
+      el.setSelectionRange(start + before.length, cursorPos);
+    });
+  };
+
+  const handleInlineImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    setIsUploadingInlineImage(true);
+    try {
+      const snippets: string[] = [];
+      for (const file of files) {
+        if (!file.type.startsWith('image/')) {
+          throw new Error(`File "${file.name}" không phải là hình ảnh.`);
+        }
+        const url = await uploadBlogImage(file, file.name, 'blog');
+        snippets.push(`![Chú thích ảnh](${url})`);
+      }
+
+      const block = `\n\n${snippets.join('\n\n')}\n\n`;
+      insertAtCursor(block);
+
+      // Use first uploaded image as cover if none is set yet
+      const firstUrlMatch = snippets[0]?.match(/\(([^)]+)\)/);
+      if (firstUrlMatch?.[1] && !formData.image_url) {
+        setFormData((prev) => ({ ...prev, image_url: prev.image_url || firstUrlMatch[1] }));
+      }
+
+      toast({
+        title: 'Đã chèn ảnh vào bài viết',
+        description: `Đã tải lên ${snippets.length} ảnh. Bạn có thể sửa dòng "Chú thích ảnh" trong dấu [ ].`,
+      });
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Lỗi tải ảnh',
+        description: error?.message || 'Không thể tải ảnh lên.',
+      });
+    } finally {
+      setIsUploadingInlineImage(false);
+      if (inlineImageInputRef.current) inlineImageInputRef.current.value = '';
+    }
+  };
+
+  const handleDocumentImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsImportingDoc(true);
+    try {
+      const draft = await importDocumentToBlogDraft(file, setImportStatus);
+      setFormData((prev) => ({
+        ...prev,
+        title: draft.title || prev.title,
+        slug: draft.slug || prev.slug,
+        excerpt: draft.excerpt || prev.excerpt,
+        content: draft.content || prev.content,
+        category: prev.category || 'Tin Tức',
+        author: draft.author || prev.author,
+        read_time: draft.read_time || prev.read_time,
+        image_url: draft.image_url || prev.image_url,
+      }));
+      setViewMode('split');
+      toast({
+        title: 'Đã nhập bài viết từ file',
+        description: `Đã trích xuất nội dung và tải lên ${draft.imageCount} ảnh.`,
+      });
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Không thể nhập file',
+        description: error?.message || 'Vui lòng kiểm tra lại file .docx hoặc .pdf.',
+      });
+    } finally {
+      setIsImportingDoc(false);
+      setImportStatus('');
+      if (docImportInputRef.current) docImportInputRef.current.value = '';
+    }
   };
 
   const saveMutation = useMutation({
@@ -147,6 +264,7 @@ export default function BlogEditor() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-blog-posts'] });
+      queryClient.invalidateQueries({ queryKey: ['blog-posts'] });
       toast({
         title: isEditing ? 'Đã cập nhật' : 'Đã tạo bài viết',
         description: isEditing 
@@ -219,6 +337,31 @@ export default function BlogEditor() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <input
+              ref={docImportInputRef}
+              type="file"
+              accept=".docx,.pdf,.md,.txt"
+              className="hidden"
+              onChange={handleDocumentImport}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isImportingDoc}
+              onClick={() => docImportInputRef.current?.click()}
+            >
+              {isImportingDoc ? (
+                <>
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                  {importStatus || 'Đang nhập...'}
+                </>
+              ) : (
+                <>
+                  <FileUp className="h-4 w-4 mr-2" />
+                  Nhập Word / PDF
+                </>
+              )}
+            </Button>
             {formData.published && formData.slug && (
               <Button
                 type="button"
@@ -337,134 +480,127 @@ export default function BlogEditor() {
                     </Button>
                   </div>
 
-                  {viewMode === 'editor' && (
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <Label htmlFor="content" className="text-sm font-medium">Nội dung (Markdown)</Label>
-                        <div className="flex gap-1">
-                          {['**B**', '*I*', '# H1', '## H2', '- List', '`Code`'].map((format) => (
+                  <div className={viewMode === 'split' ? 'grid lg:grid-cols-2 gap-4' : ''}>
+                    {viewMode !== 'preview' && (
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                          <Label htmlFor="content" className="text-sm font-medium">Nội dung (Markdown)</Label>
+                          <div className="flex flex-wrap items-center gap-1">
                             <Button
-                              key={format}
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="text-xs px-2 py-1 h-auto font-bold"
+                              onClick={() => insertAtCursor('**', '**', 'chữ đậm')}
+                            >
+                              B
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="text-xs px-2 py-1 h-auto italic"
+                              onClick={() => insertAtCursor('*', '*', 'chữ nghiêng')}
+                            >
+                              I
+                            </Button>
+                            <Button
                               type="button"
                               variant="ghost"
                               size="sm"
                               className="text-xs px-2 py-1 h-auto"
-                              onClick={() => setFormData((prev) => ({ 
-                                ...prev, 
-                                content: prev.content + (prev.content ? '\n\n' : '') + format 
-                              }))}
+                              onClick={() => insertAtCursor('\n\n## ', '', 'Tiêu đề mục')}
                             >
-                              {format}
+                              H2
                             </Button>
-                          ))}
-                        </div>
-                      </div>
-                      <Textarea
-                        id="content"
-                        value={formData.content}
-                        onChange={(e) => setFormData((prev) => ({ ...prev, content: e.target.value }))}
-                        placeholder="Viết nội dung bài viết ở đây... (hỗ trợ Markdown)"
-                        rows={15}
-                        className="font-mono text-sm bg-background border border-input rounded-lg p-4 focus:ring-2 focus:ring-primary/20 focus:border-primary"
-                      />
-                      <div className="flex items-center justify-between mt-2">
-                        <p className="text-xs text-muted-foreground">
-                          Hỗ trợ định dạng Markdown. Mỗi đoạn văn cách nhau bằng dòng trống.
-                        </p>
-                        <span className="text-xs text-muted-foreground">
-                          {formData.content.length} ký tự
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {viewMode === 'preview' && (
-                    <div className="border border-border rounded-lg p-4 bg-muted/50">
-                      <div className="flex items-center justify-between mb-3">
-                        <span className="text-xs font-medium text-muted-foreground">Xem trước</span>
-                        <div className="flex gap-2">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="text-xs px-2 py-1 h-auto"
-                            onClick={() => window.open(`/tin-tuc/${formData.slug || 'preview'}`, '_blank')}
-                          >
-                            Mở rộng
-                          </Button>
-                        </div>
-                      </div>
-                      <div className="prose prose-lg max-w-none">
-                        <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>
-                          {formData.content || 'Nội dung sẽ hiển thị ở đây...'}
-                        </ReactMarkdown>
-                      </div>
-                    </div>
-                  )}
-
-                  {viewMode === 'split' && (
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <div className="flex items-center justify-between mb-2">
-                          <Label htmlFor="content" className="text-sm font-medium">Nội dung (Markdown)</Label>
-                          <div className="flex gap-1">
-                            {['**B**', '*I*', '# H1', '## H2', '- List', '`Code`'].map((format) => (
-                              <Button
-                                key={format}
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="text-xs px-2 py-1 h-auto"
-                                onClick={() => setFormData((prev) => ({ 
-                                  ...prev, 
-                                  content: prev.content + (prev.content ? '\n\n' : '') + format 
-                                }))}
-                              >
-                                {format}
-                              </Button>
-                            ))}
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="text-xs px-2 py-1 h-auto"
+                              onClick={() => insertAtCursor('\n\n> ', '', 'Trích dẫn')}
+                            >
+                              Quote
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="text-xs px-2 py-1 h-auto"
+                              onClick={() => insertAtCursor('\n- ', '', 'Mục danh sách')}
+                            >
+                              List
+                            </Button>
+                            <input
+                              ref={inlineImageInputRef}
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              className="hidden"
+                              onChange={handleInlineImageUpload}
+                            />
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              className="text-xs px-2.5 py-1 h-auto gap-1"
+                              disabled={isUploadingInlineImage}
+                              onClick={() => inlineImageInputRef.current?.click()}
+                            >
+                              {isUploadingInlineImage ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <ImagePlus className="h-3.5 w-3.5" />
+                              )}
+                              Chèn ảnh
+                            </Button>
                           </div>
                         </div>
                         <Textarea
+                          ref={contentTextareaRef}
                           id="content"
                           value={formData.content}
                           onChange={(e) => setFormData((prev) => ({ ...prev, content: e.target.value }))}
-                          placeholder="Viết nội dung bài viết ở đây... (hỗ trợ Markdown)"
-                          rows={15}
+                          placeholder="Viết nội dung bài viết ở đây... (hoặc bấm 'Nhập Word / PDF' / 'Chèn ảnh')"
+                          rows={16}
                           className="font-mono text-sm bg-background border border-input rounded-lg p-4 focus:ring-2 focus:ring-primary/20 focus:border-primary"
                         />
                         <div className="flex items-center justify-between mt-2">
                           <p className="text-xs text-muted-foreground">
-                            Hỗ trợ định dạng Markdown. Mỗi đoạn văn cách nhau bằng dòng trống.
+                            Chèn ảnh dạng ![Chú thích ảnh](url). Mỗi đoạn văn cách nhau bằng dòng trống.
                           </p>
                           <span className="text-xs text-muted-foreground">
-                            {formData.content.length} ký tự
+                            {(formData.content || '').length} ký tự
                           </span>
                         </div>
                       </div>
-                      <div className="border border-border rounded-lg p-4 bg-muted/50">
+                    )}
+
+                    {viewMode !== 'editor' && (
+                      <div className="border border-border rounded-lg p-4 bg-muted/30">
                         <div className="flex items-center justify-between mb-3">
                           <span className="text-xs font-medium text-muted-foreground">Xem trước</span>
-                          <div className="flex gap-2">
+                          {formData.slug && (
                             <Button
                               type="button"
                               variant="ghost"
                               size="sm"
                               className="text-xs px-2 py-1 h-auto"
-                              onClick={() => window.open(`/tin-tuc/${formData.slug || 'preview'}`, '_blank')}
+                              onClick={() => window.open(`/tin-tuc/${formData.slug}`, '_blank')}
                             >
                               Mở rộng
                             </Button>
-                          </div>
+                          )}
                         </div>
-                        <div className="prose prose-sm max-h-96 overflow-y-auto border border-border/50 rounded-lg p-4 bg-background">
-                          <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>
-                            {formData.content || 'Nội dung sẽ hiển thị ở đây...'}
-                          </ReactMarkdown>
+                        <div className={viewMode === 'split' ? 'max-h-[460px] overflow-y-auto pr-1' : ''}>
+                          <ArticleMarkdown
+                            compact={viewMode === 'split'}
+                            content={formData.content || 'Nội dung sẽ hiển thị ở đây...'}
+                          />
                         </div>
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               </CardContent>
             </Card>
